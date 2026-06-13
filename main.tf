@@ -37,3 +37,13 @@ module "images" {
   aws_account_id = data.aws_caller_identity.current.account_id
   aws_region     = var.region
 }
+
+module "contracts" {
+  source              = "./modules/contracts/domain"
+  stage               = var.stage
+  contracts_namespace = module.namespaces.contracts_namespace_value
+  log_retention_days  = 7
+  is_prod             = false
+
+
+}

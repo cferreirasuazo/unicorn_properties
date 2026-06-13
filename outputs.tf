@@ -22,3 +22,21 @@ output "images_bucket_ssm_param" {
   value     = module.images.images_bucket_ssm_param
   sensitive = true
 }
+
+output "contracts_event_bus_name" {
+  value = module.contracts_domain.event_bus_name
+}
+
+output "contracts_event_bus_arn" {
+  value     = module.contracts_domain.event_bus_arn
+  sensitive = true
+}
+
+output "contracts_schema_registry_name" {
+  value = module.contracts_domain.schema_registry_name
+}
+
+output "contracts_eventbridge_role_arn" {
+  value     = module.contracts_domain.eventbridge_role_arn
+  sensitive = true
+}
