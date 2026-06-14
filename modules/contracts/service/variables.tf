@@ -1,0 +1,8 @@
+variable "stage" { type = string }
+variable "contracts_namespace" { type = string }
+variable "log_retention_days" { type = number }
+variable "is_prod" { type = bool }
+variable "event_bus_arn" { type = string }
+variable "event_bus_name" { type = string }
+variable "schema_registry_name" { type = string }
+variable "eventbridge_role_arn" { type = string }
