@@ -6,3 +6,7 @@ variable "event_bus_arn" { type = string }
 variable "event_bus_name" { type = string }
 variable "schema_registry_name" { type = string }
 variable "eventbridge_role_arn" { type = string }
+variable "common_tags" {
+  type    = map(string)
+  default = {}
+}

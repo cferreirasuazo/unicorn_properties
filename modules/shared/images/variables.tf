@@ -18,3 +18,9 @@ variable "aws_region" {
   description = "AWS region (used for unique bucket naming)"
   type        = string
 }
+
+variable "common_tags" {
+  description = "Common tags applied to all resources"
+  type        = map(string)
+  default     = {}
+}

@@ -11,10 +11,7 @@ resource "aws_iam_role" "lambda_exec" {
     }]
   })
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_iam_role_policy" "lambda_exec_dynamodb" {
@@ -82,10 +79,7 @@ resource "aws_iam_role" "pipe" {
     }]
   })
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_iam_role_policy" "pipe" {
@@ -129,10 +123,7 @@ resource "aws_iam_role" "api_gw_cloudwatch" {
     }]
   })
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_iam_role_policy_attachment" "api_gw_cloudwatch" {
@@ -153,10 +144,7 @@ resource "aws_iam_role" "api_gw_sqs" {
     }]
   })
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_iam_role_policy" "api_gw_sqs" {

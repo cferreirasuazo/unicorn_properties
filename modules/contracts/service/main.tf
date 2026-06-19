@@ -9,10 +9,7 @@ resource "aws_sqs_queue" "ingest_dlq" {
   sqs_managed_sse_enabled   = true
   message_retention_seconds = 1209600 # 14 days
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_sqs_queue" "ingest" {
@@ -25,10 +22,7 @@ resource "aws_sqs_queue" "ingest" {
     maxReceiveCount     = 1
   })
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -45,20 +39,14 @@ resource "aws_dynamodb_table" "contracts" {
   stream_enabled   = true
   stream_view_type = "NEW_AND_OLD_IMAGES"
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_cloudwatch_log_group" "lambda" {
   name              = "/aws/lambda/unicorn-contracts-event-handler-${var.stage}"
   retention_in_days = var.log_retention_days
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -88,10 +76,7 @@ resource "aws_lambda_function" "contract_event_handler" {
     }
   }
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 
   depends_on = [aws_cloudwatch_log_group.lambda]
 }
@@ -108,9 +93,30 @@ resource "aws_lambda_event_source_mapping" "sqs_trigger" {
   }
 }
 
+resource "null_resource" "lambda_build" {
+  triggers = {
+    src_hash = sha1(join("", [
+      for f in sort(fileset("${path.root}/lambda/contracts", "**/*.py")) :
+      filesha1("${path.root}/lambda/contracts/${f}")
+    ]))
+    requirements_hash = filesha1("${path.root}/lambda/contracts/requirements.txt")
+  }
+
+  provisioner "local-exec" {
+    command = <<-EOT
+      rm -rf ${path.root}/build/contracts
+      mkdir -p ${path.root}/build/contracts
+      pip install -r ${path.root}/lambda/contracts/requirements.txt \
+                  -t ${path.root}/build/contracts --quiet
+      cp -r ${path.root}/lambda/contracts/. ${path.root}/build/contracts/
+    EOT
+  }
+}
+
 data "archive_file" "lambda_zip" {
+  depends_on  = [null_resource.lambda_build]
   type        = "zip"
-  source_dir  = "${path.root}/lambda/contracts"
+  source_dir  = "${path.root}/build/contracts"
   output_path = "${path.module}/lambda.zip"
 }
 
@@ -127,20 +133,14 @@ resource "aws_sqs_queue" "pipe_dlq" {
   sqs_managed_sse_enabled   = true
   message_retention_seconds = 1209600
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_cloudwatch_log_group" "pipe" {
   name              = "/aws/pipes/unicorn-contracts-pipe-${var.stage}"
   retention_in_days = var.log_retention_days
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -203,10 +203,7 @@ resource "aws_pipes_pipe" "dynamodb_to_eventbridge" {
     level = "ERROR"
   }
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -220,10 +217,7 @@ resource "aws_cloudwatch_log_group" "catchall" {
   name              = "/aws/events/${var.stage}/${var.contracts_namespace}-catchall"
   retention_in_days = var.log_retention_days
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_cloudwatch_event_rule" "catchall" {
@@ -238,10 +232,7 @@ resource "aws_cloudwatch_event_rule" "catchall" {
 
   state = "ENABLED"
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_cloudwatch_event_target" "catchall" {
@@ -277,10 +268,7 @@ resource "aws_schemas_schema" "contract_status_changed" {
   description   = "Schema for ContractStatusChanged events published by Unicorn Contracts"
   content       = file("${path.module}/schemas/ContractStatusChanged.json")
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -297,10 +285,7 @@ resource "aws_cloudwatch_log_group" "api_gw" {
   name              = "/aws/apigateway/unicorn-contracts-api-${var.stage}"
   retention_in_days = var.log_retention_days
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_api_gateway_rest_api" "contracts" {
@@ -317,10 +302,7 @@ resource "aws_api_gateway_rest_api" "contracts" {
     types = ["REGIONAL"]
   }
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_api_gateway_deployment" "contracts" {
@@ -343,10 +325,7 @@ resource "aws_api_gateway_stage" "contracts" {
 
   xray_tracing_enabled = true
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 
   access_log_settings {
     destination_arn = aws_cloudwatch_log_group.api_gw.arn

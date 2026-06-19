@@ -5,10 +5,7 @@ data "aws_region" "current" {}
 resource "aws_cloudwatch_event_bus" "contracts" {
   name = "unicorn-contracts-eventbus-${var.stage}"
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 // Define policies for security boundary between services, Without these, any service could spam your bus or attach rogue rules. 
@@ -79,10 +76,7 @@ resource "aws_cloudwatch_log_group" "event_bus" {
   name              = "/aws/vendedlogs/events/event-bus/unicorn-contracts-eventbus-${var.stage}-logs"
   retention_in_days = var.log_retention_days
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_cloudwatch_log_delivery_source" "error" {
@@ -90,10 +84,7 @@ resource "aws_cloudwatch_log_delivery_source" "error" {
   log_type     = "ERROR_LOGS"
   resource_arn = aws_cloudwatch_event_bus.contracts.arn
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -102,10 +93,7 @@ resource "aws_cloudwatch_log_delivery_source" "info" {
   log_type     = "INFO_LOGS"
   resource_arn = aws_cloudwatch_event_bus.contracts.arn
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -116,10 +104,7 @@ resource "aws_cloudwatch_log_delivery_destination" "event_bus" {
     destination_resource_arn = aws_cloudwatch_log_group.event_bus.arn
   }
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -166,10 +151,7 @@ resource "aws_cloudwatch_log_delivery" "error" {
   delivery_source_name     = aws_cloudwatch_log_delivery_source.error.name
   delivery_destination_arn = aws_cloudwatch_log_delivery_destination.event_bus.arn
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 
   depends_on = [
     aws_cloudwatch_log_resource_policy.event_bus_delivery,
@@ -181,10 +163,7 @@ resource "aws_cloudwatch_log_delivery" "info" {
   delivery_source_name     = aws_cloudwatch_log_delivery_source.info.name
   delivery_destination_arn = aws_cloudwatch_log_delivery_destination.event_bus.arn
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 
   depends_on = [
     aws_cloudwatch_log_resource_policy.event_bus_delivery,
@@ -207,10 +186,7 @@ resource "aws_schemas_registry" "contracts" {
   name        = "${var.contracts_namespace}-${var.stage}"
   description = "Event schemas for Unicorn Contracts"
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 
@@ -257,10 +233,7 @@ resource "aws_iam_role" "eventbridge" {
     }]
   })
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_iam_role_policy" "eventbridge_put_events" {
@@ -283,10 +256,7 @@ resource "aws_ssm_parameter" "event_bus_name" {
   type  = "String"
   value = aws_cloudwatch_event_bus.contracts.name
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_ssm_parameter" "event_bus_arn" {
@@ -294,10 +264,7 @@ resource "aws_ssm_parameter" "event_bus_arn" {
   type  = "String"
   value = aws_cloudwatch_event_bus.contracts.arn
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }
 
 resource "aws_ssm_parameter" "schema_registry_name" {
@@ -305,8 +272,5 @@ resource "aws_ssm_parameter" "schema_registry_name" {
   type  = "String"
   value = aws_schemas_registry.contracts.name
 
-  tags = {
-    Namespace = var.contracts_namespace
-    Stage     = var.stage
-  }
+  tags = local.tags
 }

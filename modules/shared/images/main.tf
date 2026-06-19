@@ -1,9 +1,7 @@
 locals {
-  common_tags = {
-    stage   = var.stage
-    project = "AWS Serverless Developer Experience"
-    service = "Unicorn Base Infrastructure"
-  }
+  tags = merge(var.common_tags, {
+    Service = "Unicorn Base Infrastructure"
+  })
 }
 
 # ─────────────────────────────────────────────
@@ -13,7 +11,7 @@ resource "aws_s3_bucket" "images" {
   bucket        = "uni-prop-${var.stage}-images-${var.aws_account_id}-${var.aws_region}"
   force_destroy = true # Allows Terraform destroy to empty and delete the bucket
 
-  tags = local.common_tags
+  tags = local.tags
 }
 
 # ─────────────────────────────────────────────
@@ -24,7 +22,7 @@ resource "aws_ssm_parameter" "images_bucket" {
   type  = "String"
   value = aws_s3_bucket.images.bucket
 
-  tags = local.common_tags
+  tags = local.tags
 }
 
 # ─────────────────────────────────────────────
@@ -42,7 +40,7 @@ resource "aws_iam_role" "image_upload_lambda" {
     }]
   })
 
-  tags = local.common_tags
+  tags = local.tags
 }
 
 resource "aws_iam_role_policy_attachment" "lambda_basic" {
@@ -147,7 +145,7 @@ resource "aws_iam_role_policy" "s3_crud" {
 #     }
 #   }
 
-#   tags = local.common_tags
+#   tags = local.tags
 # }
 
 # resource "aws_cloudwatch_log_group" "image_upload" {
