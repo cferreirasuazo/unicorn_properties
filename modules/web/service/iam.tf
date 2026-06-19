@@ -223,7 +223,10 @@ resource "aws_iam_role_policy" "api_gw_integration_sqs" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["sqs:SendMessage", "sqs:GetQueueUrl"]
-      Resource = aws_sqs_queue.ingest.arn
+      Resource = [
+        aws_sqs_queue.ingest.arn,
+        aws_sqs_queue.properties.arn,
+      ]
     }]
   })
 }
@@ -240,4 +243,71 @@ resource "aws_iam_role_policy" "api_gw_integration_lambda" {
       Resource = aws_lambda_function.search.arn
     }]
   })
+}
+
+# ─────────────────────────────────────────────
+# PropertyEventHandlerFunction execution role
+# (DynamoDB CRUD + SQS receive from properties queue)
+# ─────────────────────────────────────────────
+
+resource "aws_iam_role" "property_event_handler_exec" {
+  name = "unicorn-web-property-handler-exec-${var.stage}"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "lambda.amazonaws.com" }
+    }]
+  })
+
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy" "property_event_handler_exec_dynamodb" {
+  name = "dynamodb-crud"
+  role = aws_iam_role.property_event_handler_exec.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchGetItem",
+        "dynamodb:BatchWriteItem"
+      ]
+      Resource = aws_dynamodb_table.properties.arn
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "property_event_handler_exec_sqs" {
+  name = "sqs-receive"
+  role = aws_iam_role.property_event_handler_exec.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+      Resource = aws_sqs_queue.properties.arn
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "property_event_handler_exec_logs" {
+  role       = aws_iam_role.property_event_handler_exec.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy_attachment" "property_event_handler_exec_xray" {
+  role       = aws_iam_role.property_event_handler_exec.name
+  policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
 }

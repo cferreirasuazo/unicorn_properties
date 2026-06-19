@@ -37,6 +37,54 @@ resource "aws_sqs_queue" "eval_handler_dlq" {
 }
 
 # ─────────────────────────────────────────────
+# SQS — property listing events (POST/PUT from API + ContractStatusChanged from EventBridge)
+# ─────────────────────────────────────────────
+
+resource "aws_sqs_queue" "properties_dlq" {
+  name                      = "UnicornWebPropertiesDLQ-${var.stage}"
+  sqs_managed_sse_enabled   = true
+  message_retention_seconds = 1209600
+
+  tags = local.tags
+}
+
+resource "aws_sqs_queue" "properties" {
+  name                       = "UnicornWebPropertiesQueue-${var.stage}"
+  sqs_managed_sse_enabled    = true
+  message_retention_seconds  = 1209600
+  visibility_timeout_seconds = 20
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.properties_dlq.arn
+    maxReceiveCount     = 1
+  })
+
+  tags = local.tags
+}
+
+# Allow EventBridge to deliver ContractStatusChanged events into the properties queue
+resource "aws_sqs_queue_policy" "properties" {
+  queue_url = aws_sqs_queue.properties.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "AllowEventBridgeSendMessage"
+      Effect = "Allow"
+      Principal = {
+        Service = "events.amazonaws.com"
+      }
+      Action   = "sqs:SendMessage"
+      Resource = aws_sqs_queue.properties.arn
+      Condition = {
+        ArnEquals = {
+          "aws:SourceArn" = var.event_bus_arn
+        }
+      }
+    }]
+  })
+}
+
+# ─────────────────────────────────────────────
 # DynamoDB — property listings (composite PK+SK, no streams)
 # ─────────────────────────────────────────────
 
@@ -277,6 +325,137 @@ resource "aws_lambda_permission" "eventbridge_eval" {
 }
 
 # ─────────────────────────────────────────────
+# Lambda: PropertyEventHandlerFunction
+# Triggered by SQS properties queue; handles property CRUD (POST/PUT) and ContractStatusChanged
+# ─────────────────────────────────────────────
+
+resource "aws_cloudwatch_log_group" "property_event_handler" {
+  name              = "/aws/lambda/unicorn-web-property-handler-${var.stage}"
+  retention_in_days = var.log_retention_days
+
+  tags = local.tags
+}
+
+resource "aws_lambda_function" "property_event_handler" {
+  function_name = "unicorn-web-property-handler-${var.stage}"
+  role          = aws_iam_role.property_event_handler_exec.arn
+
+  filename         = data.archive_file.lambda_zip.output_path
+  source_code_hash = data.archive_file.lambda_zip.output_base64sha256
+  handler          = "web_service.property_event_handler.lambda_handler"
+  runtime          = "python3.13"
+  memory_size      = 512
+  timeout          = 10
+
+  environment {
+    variables = {
+      DYNAMODB_TABLE                = aws_dynamodb_table.properties.name
+      EVENT_BUS                     = var.event_bus_name
+      SERVICE_NAMESPACE             = var.web_namespace
+      POWERTOOLS_SERVICE_NAME       = var.web_namespace
+      POWERTOOLS_METRICS_NAMESPACE  = var.web_namespace
+      POWERTOOLS_TRACE_DISABLED     = "false"
+      POWERTOOLS_LOGGER_LOG_EVENT   = var.is_prod ? "false" : "true"
+      POWERTOOLS_LOGGER_SAMPLE_RATE = var.is_prod ? "0.1" : "0"
+      POWERTOOLS_LOG_LEVEL          = "INFO"
+      LOG_LEVEL                     = "INFO"
+    }
+  }
+
+  tags = local.tags
+
+  depends_on = [aws_cloudwatch_log_group.property_event_handler]
+}
+
+resource "aws_lambda_event_source_mapping" "properties_queue" {
+  event_source_arn = aws_sqs_queue.properties.arn
+  function_name    = aws_lambda_function.property_event_handler.arn
+  batch_size       = 1
+  enabled          = true
+
+  scaling_config {
+    maximum_concurrency = 5
+  }
+}
+
+# ─────────────────────────────────────────────
+# EventBridge Rule: ContractStatusChanged → properties SQS queue
+# Routes contract status updates into the property event handler
+# ─────────────────────────────────────────────
+
+resource "aws_cloudwatch_event_rule" "contract_status_changed" {
+  name           = "unicorn-web-ContractStatusChanged"
+  description    = "Routes ContractStatusChanged events from Contracts to the properties queue"
+  event_bus_name = var.event_bus_name
+
+  event_pattern = jsonencode({
+    source      = [var.contracts_namespace]
+    detail-type = ["ContractStatusChanged"]
+  })
+
+  state = "ENABLED"
+
+  tags = local.tags
+}
+
+resource "aws_cloudwatch_event_target" "contract_status_changed" {
+  rule           = aws_cloudwatch_event_rule.contract_status_changed.name
+  event_bus_name = var.event_bus_name
+  target_id      = "unicorn-web-properties-queue"
+  arn            = aws_sqs_queue.properties.arn
+}
+
+# ─────────────────────────────────────────────
+# CatchAll Rule — captures all events on the Web bus for debugging
+# Matches the same observability pattern used by contracts and approvals services
+# ─────────────────────────────────────────────
+
+resource "aws_cloudwatch_log_group" "catchall" {
+  name              = "/aws/events/${var.stage}/${var.web_namespace}-catchall"
+  retention_in_days = var.log_retention_days
+
+  tags = local.tags
+}
+
+resource "aws_cloudwatch_event_rule" "catchall" {
+  name           = "${var.web_namespace}-CatchAllEvents"
+  description    = "Catch all events published to the Web bus by any service"
+  event_bus_name = var.event_bus_name
+
+  event_pattern = jsonencode({
+    account = [data.aws_caller_identity.current.account_id]
+    source  = [var.web_namespace, var.approvals_namespace, var.contracts_namespace]
+  })
+
+  state = "ENABLED"
+
+  tags = local.tags
+}
+
+resource "aws_cloudwatch_event_target" "catchall" {
+  rule           = aws_cloudwatch_event_rule.catchall.name
+  event_bus_name = var.event_bus_name
+  target_id      = "${var.web_namespace}-catchall-target-${var.stage}"
+  arn            = aws_cloudwatch_log_group.catchall.arn
+}
+
+resource "aws_cloudwatch_log_resource_policy" "eventbridge" {
+  policy_name = "eventbridge-to-cloudwatch-web-${var.stage}"
+
+  policy_document = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Service = ["delivery.logs.amazonaws.com", "events.amazonaws.com"]
+      }
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Resource = "${aws_cloudwatch_log_group.catchall.arn}:*"
+    }]
+  })
+}
+
+# ─────────────────────────────────────────────
 # Schema — PublicationApprovalRequested
 # ─────────────────────────────────────────────
 
@@ -305,11 +484,12 @@ resource "aws_api_gateway_rest_api" "web" {
   name = "UnicornWebApi-${var.stage}"
 
   body = templatefile("${path.module}/api_definition.tftpl", {
-    integration_role_arn = aws_iam_role.api_gw_integration.arn
-    region               = data.aws_region.current.name
-    account_id           = data.aws_caller_identity.current.account_id
-    queue_name           = aws_sqs_queue.ingest.name
-    search_function_arn  = aws_lambda_function.search.arn
+    integration_role_arn  = aws_iam_role.api_gw_integration.arn
+    region                = data.aws_region.current.name
+    account_id            = data.aws_caller_identity.current.account_id
+    queue_name            = aws_sqs_queue.ingest.name
+    properties_queue_name = aws_sqs_queue.properties.name
+    search_function_arn   = aws_lambda_function.search.arn
   })
 
   endpoint_configuration {

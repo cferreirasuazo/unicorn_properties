@@ -92,6 +92,67 @@ paths:
         passthroughBehavior: when_no_match
         contentHandling: CONVERT_TO_TEXT
         type: aws_proxy
+  /properties:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePropertyModel"
+        required: true
+      responses:
+        "200":
+          description: "200 response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
+      x-amazon-apigateway-request-validator: "Validate body"
+      x-amazon-apigateway-integration:
+        credentials: "${integration_role_arn}"
+        httpMethod: POST
+        uri: "arn:aws:apigateway:${region}:sqs:path/${account_id}/${properties_queue_name}"
+        responses:
+          default:
+            statusCode: "200"
+            responseTemplates:
+              application/json: '{"message":"OK"}'
+        requestParameters:
+          integration.request.header.Content-Type: "'application/x-www-form-urlencoded'"
+        requestTemplates:
+          application/json: "Action=SendMessage&MessageBody=$input.body&MessageAttribute.1.Name=HttpMethod&MessageAttribute.1.Value.StringValue=$context.httpMethod&MessageAttribute.1.Value.DataType=String"
+        passthroughBehavior: never
+        type: aws
+    put:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePropertyModel"
+        required: true
+      responses:
+        "200":
+          description: "200 response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Empty"
+      x-amazon-apigateway-request-validator: "Validate body"
+      x-amazon-apigateway-integration:
+        credentials: "${integration_role_arn}"
+        httpMethod: POST
+        uri: "arn:aws:apigateway:${region}:sqs:path/${account_id}/${properties_queue_name}"
+        responses:
+          default:
+            statusCode: "200"
+            responseTemplates:
+              application/json: '{"message":"OK"}'
+        requestParameters:
+          integration.request.header.Content-Type: "'application/x-www-form-urlencoded'"
+        requestTemplates:
+          application/json: "Action=SendMessage&MessageBody=$input.body&MessageAttribute.1.Name=HttpMethod&MessageAttribute.1.Value.StringValue=$context.httpMethod&MessageAttribute.1.Value.DataType=String"
+        passthroughBehavior: never
+        type: aws
   /properties/{country}/{city}/{street}/{number}:
     get:
       parameters:
@@ -137,6 +198,43 @@ components:
       properties:
         property_id:
           type: string
+    CreatePropertyModel:
+      required:
+        - "seller_name"
+        - "address"
+      type: "object"
+      properties:
+        seller_name:
+          type: "string"
+        description:
+          type: "string"
+        address:
+          required:
+            - "country"
+            - "city"
+            - "street"
+            - "number"
+          type: "object"
+          properties:
+            country:
+              type: "string"
+            city:
+              type: "string"
+            street:
+              type: "string"
+            number:
+              type: "string"
+    UpdatePropertyModel:
+      required:
+        - "property_id"
+      type: "object"
+      properties:
+        property_id:
+          type: "string"
+        description:
+          type: "string"
+        address:
+          type: "object"
     Empty:
       title: "Empty Schema"
       type: "object"

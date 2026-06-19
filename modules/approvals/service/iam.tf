@@ -189,7 +189,7 @@ resource "aws_iam_role_policy" "properties_approval_sync_exec_sfn" {
     Statement = [{
       Effect   = "Allow"
       Action   = "states:SendTaskSuccess"
-      Resource = aws_sfn_state_machine.approval.arn
+      Resource = "*"
     }]
   })
 }

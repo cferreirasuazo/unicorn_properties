@@ -1,6 +1,4 @@
-import json
 import os
-import uuid
 from datetime import datetime, timezone
 
 import boto3
@@ -37,6 +35,20 @@ _CONTRACT_TO_PROPERTY_STATUS = {
 }
 
 
+def _parse_pk_sk(property_id: str) -> tuple[str, str]:
+    """Split a property_id of the form 'PROPERTY#country#city#street#number' into (PK, SK).
+
+    PK is the first three '#'-delimited segments; SK is everything after.
+    Example: 'PROPERTY#us#austin#congress-ave#1701' → ('PROPERTY#us#austin', 'congress-ave#1701')
+    """
+    parts = property_id.split("#", 3)
+    if len(parts) < 4:
+        raise ValueError(f"Invalid property_id format: '{property_id}'")
+    pk = "#".join(parts[:3])
+    sk = parts[3]
+    return pk, sk
+
+
 @metrics.log_metrics(capture_cold_start_metric=True)  # type: ignore
 @logger.inject_lambda_context
 @tracer.capture_method
@@ -67,11 +79,18 @@ def create_property(event: dict) -> None:
         else
         → log and skip (property already active)
     """
+    address = event["address"]
+    pk = f"PROPERTY#{address['country']}#{address['city']}"
+    sk = f"{address['street']}#{address['number']}"
+    property_id = f"{pk}#{sk}"
+
     current_date = datetime.now(timezone.utc).isoformat()
     property_item = {
-        "property_id": str(uuid.uuid4()),
+        "PK": pk,
+        "SK": sk,
+        "property_id": property_id,
         "seller_name": event["seller_name"],
-        "address": event["address"],
+        "address": address,
         "description": event.get("description", ""),
         "status": PropertyStatus.NEW.name,
         "created_at": current_date,
@@ -83,7 +102,7 @@ def create_property(event: dict) -> None:
     try:
         response = table.put_item(
             Item=property_item,
-            ConditionExpression=Attr("property_id").not_exists()
+            ConditionExpression=Attr("PK").not_exists()
             | Attr("status").is_in([PropertyStatus.CANCELLED.name, PropertyStatus.EXPIRED.name]),
         )
         logger.info(f'var:response - "{response}"')
@@ -94,7 +113,7 @@ def create_property(event: dict) -> None:
     except ClientError as e:
         code = e.response["Error"]["Code"]
         if code == "ConditionalCheckFailedException":
-            logger.info(f"Property {property_item['property_id']} already has an active listing — skipping create.")
+            logger.info(f"Property {property_id} already has an active listing — skipping create.")
         else:
             raise e
 
@@ -110,6 +129,8 @@ def update_property(event: dict) -> None:
         → log and skip
     """
     logger.info({"Updating property": event})
+
+    pk, sk = _parse_pk_sk(event["property_id"])
 
     update_parts = []
     expr_values: dict = {":m": datetime.now(timezone.utc).isoformat()}
@@ -127,9 +148,9 @@ def update_property(event: dict) -> None:
     update_expression = "set " + ", ".join(update_parts)
 
     call_kwargs: dict = {
-        "Key": {"property_id": event["property_id"]},
+        "Key": {"PK": pk, "SK": sk},
         "UpdateExpression": update_expression,
-        "ConditionExpression": Attr("property_id").exists()
+        "ConditionExpression": Attr("PK").exists()
         & Attr("status").is_in([PropertyStatus.NEW.name, PropertyStatus.UNDER_CONTRACT.name]),
         "ExpressionAttributeValues": expr_values,
         "ReturnValues": "UPDATED_NEW",
@@ -169,11 +190,13 @@ def handle_contract_status_changed(detail: dict) -> None:
 
     logger.info({"ContractStatusChanged": detail, "NewPropertyStatus": new_property_status})
 
+    pk, sk = _parse_pk_sk(property_id)
+
     try:
         response = table.update_item(
-            Key={"property_id": property_id},
+            Key={"PK": pk, "SK": sk},
             UpdateExpression="set #status=:s, last_modified_at=:m",
-            ConditionExpression=Attr("property_id").exists(),
+            ConditionExpression=Attr("PK").exists(),
             ExpressionAttributeNames={"#status": "status"},
             ExpressionAttributeValues={
                 ":s": new_property_status,

@@ -8,54 +8,50 @@ resource "aws_cloudwatch_event_bus" "contracts" {
   tags = local.tags
 }
 
-// Define policies for security boundary between services, Without these, any service could spam your bus or attach rogue rules. 
+// Single policy combining publish restriction and rule-management boundary.
+// AWS stores only one resource-based policy per event bus; two separate
+// aws_cloudwatch_event_bus_policy resources targeting the same bus would
+// conflict — the last one applied silently overwrites the first.
 
-resource "aws_cloudwatch_event_bus_policy" "publish" {
+resource "aws_cloudwatch_event_bus_policy" "this" {
   event_bus_name = aws_cloudwatch_event_bus.contracts.name
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid    = "OnlyContractsServiceCanPublish-${var.stage}"
-      Effect = "Allow"
-      Principal = {
-        AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
-      }
-      Action   = "events:PutEvents"
-      Resource = aws_cloudwatch_event_bus.contracts.arn
-      Condition = {
-        StringEquals = {
-          "events:source" = [var.contracts_namespace]
+    Statement = [
+      {
+        Sid    = "OnlyContractsServiceCanPublish-${var.stage}"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action   = "events:PutEvents"
+        Resource = aws_cloudwatch_event_bus.contracts.arn
+        Condition = {
+          StringEquals = {
+            "events:source" = [var.contracts_namespace]
+          }
+        }
+      },
+      {
+        Sid    = "OnlyRulesForContractsEvents-${var.stage}"
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action = [
+          "events:PutRule", "events:DeleteRule", "events:DescribeRule",
+          "events:DisableRule", "events:EnableRule",
+          "events:PutTargets", "events:RemoveTargets"
+        ]
+        Resource = "arn:${data.aws_partition.current.partition}:events:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:rule/${aws_cloudwatch_event_bus.contracts.name}/*"
+        Condition = {
+          StringEqualsIfExists = { "events:creatorAccount" = "$${aws:PrincipalAccount}" }
+          StringEquals         = { "events:source" = [var.contracts_namespace] }
+          Null                 = { "events:source" = "false" }
         }
       }
-    }]
-  })
-}
-
-
-resource "aws_cloudwatch_event_bus_policy" "rule_management" {
-  event_bus_name = aws_cloudwatch_event_bus.contracts.name
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid    = "OnlyRulesForContractsEvents-${var.stage}"
-      Effect = "Allow"
-      Principal = {
-        AWS = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:root"
-      }
-      Action = [
-        "events:PutRule", "events:DeleteRule", "events:DescribeRule",
-        "events:DisableRule", "events:EnableRule",
-        "events:PutTargets", "events:RemoveTargets"
-      ]
-      Resource = "arn:${data.aws_partition.current.partition}:events:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:rule/${aws_cloudwatch_event_bus.contracts.name}/*"
-      Condition = {
-        StringEqualsIfExists = { "events:creatorAccount" = "$${aws:PrincipalAccount}" }
-        StringEquals         = { "events:source" = [var.contracts_namespace] }
-        Null                 = { "events:source" = "false" }
-      }
-    }]
+    ]
   })
 }
 

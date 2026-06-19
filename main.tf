@@ -122,6 +122,7 @@ module "web_service" {
   stage                = var.stage
   web_namespace        = module.namespaces.web_namespace_value
   approvals_namespace  = module.namespaces.approvals_namespace_value
+  contracts_namespace  = module.namespaces.contracts_namespace_value
   event_bus_name       = module.web_domain.event_bus_name
   event_bus_arn        = module.web_domain.event_bus_arn
   schema_registry_name = module.web_domain.schema_registry_name
